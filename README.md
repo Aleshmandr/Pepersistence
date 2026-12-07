@@ -143,6 +143,33 @@ var persistenceManager = new PersistenceManager(new BackgroundLocalSaveSource("s
 - On `Application.quitting` queued writes are completed and later saves are written synchronously. 
   WebGL always writes synchronously.
 
+## Saves from another place (cloud saves)
+
+The package stores saves locally. To keep a copy elsewhere, for example on your game server or in a platform cloud
+storage, `BasePersistenceManager` lets such a save take the same path as a local one, migrations included:
+
+- `Saved` is raised after every save with the `SaveObject` that was written: send it to your storage from there.
+- `PeekSave()` returns the save object the source holds without loading it.
+- `TryRead(saveObject, out data)` migrates, validates and deserializes a save object without loading it into the
+  registered objects, so a save from another place can be compared with the local one before anything is loaded.
+- `IsFromNewerBuild(saveObject)` tells that a save was written by a newer build: neither load it nor replace it.
+- `Import(saveObject)` replaces the local save by the given one. Call `Load` afterwards (or restart the game): until
+  then `Save` is skipped, so the data in memory cannot replace the imported save.
+
+````c#
+// Before the first Load: choose between the local save and the one that came from the cloud.
+SaveObject local = persistenceManager.PeekSave();
+bool hasLocal = persistenceManager.TryRead(local, out GameSaveData localData);
+if (persistenceManager.TryRead(cloud, out GameSaveData cloudData) && (!hasLocal || IsBetter(cloudData, localData)))
+{
+    persistenceManager.Import(cloud);
+}
+
+persistenceManager.Load();
+````
+
+The storage, its sign in and the rule that picks a save belong to the game: the package has no network code.
+
 ## Features
 
 1. Contains classes for local saves, supporting both binary and JSON formats.
@@ -150,3 +177,4 @@ var persistenceManager = new PersistenceManager(new BackgroundLocalSaveSource("s
 3. Save file encryprion
 4. Save data migrations
 5. Crash-safe local saves with an automatic backup
+6. Hooks for cloud saves: read, compare and import a save from another place

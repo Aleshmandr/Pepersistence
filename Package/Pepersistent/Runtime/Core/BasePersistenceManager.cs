@@ -14,8 +14,15 @@ namespace Pepersistence
         private readonly ISaveSource saveSource;
         private IReadOnlyList<ISaveDataMigration> migrations;
         private T saveData;
+        private bool isSaveSuspended;
 
         public bool IsLoaded { get; private set; }
+
+        /// <summary>
+        /// Raised after a save object was passed to the save source, with that save object. It is the place to copy
+        /// the save elsewhere, for example to a cloud storage.
+        /// </summary>
+        public event Action<SaveObject> Saved;
 
         public BasePersistenceManager(ISaveSource saveSource)
         {
@@ -50,6 +57,12 @@ namespace Pepersistence
                 return;
             }
 
+            if (isSaveSuspended)
+            {
+                Debug.LogWarning("Skip a save. An imported save must be loaded first.");
+                return;
+            }
+
             for (int i = 0; i < savableObjects.Count; i++)
             {
                 savableObjects[i].Save(ref saveData);
@@ -57,10 +70,12 @@ namespace Pepersistence
 
             var saveObject = CreateSaveObject();
             saveSource.Save(saveObject);
+            Saved?.Invoke(saveObject);
         }
 
         public void Load()
         {
+            isSaveSuspended = false;
             if (!TryLoadSaveData(saveSource.Load()))
             {
                 // A save that exists but cannot be read must not be replaced by new data while a backup can be loaded.
@@ -78,6 +93,66 @@ namespace Pepersistence
             }
 
             IsLoaded = true;
+        }
+
+        /// <summary>
+        /// Returns the save object the save source holds without loading it, or null when there is no save.
+        /// </summary>
+        public SaveObject PeekSave()
+        {
+            return saveSource.Load();
+        }
+
+        /// <summary>
+        /// Reads the data of a save object the way Load does (migrations, validation), without loading it into the
+        /// registered objects. The save object itself is not changed. Use it to inspect a save from another place,
+        /// for example to compare a cloud save with the local one.
+        /// </summary>
+        public bool TryRead(SaveObject saveObject, out T data)
+        {
+            data = default;
+            if (saveObject == null)
+            {
+                return false;
+            }
+
+            var copy = new SaveObject
+            {
+                Data = saveObject.Data,
+                Version = saveObject.Version,
+                Date = saveObject.Date
+            };
+            return TryReadSaveData(copy, out data);
+        }
+
+        /// <summary>
+        /// Returns true when a save object was written by a build newer than the running one. Such a save may hold
+        /// data this build cannot read, so it must be neither loaded nor replaced by the save of this build.
+        /// </summary>
+        public bool IsFromNewerBuild(SaveObject saveObject)
+        {
+            return saveObject != null
+                   && Version.TryParse(saveObject.Version, out Version saveVersion)
+                   && Version.TryParse(Application.version, out Version buildVersion)
+                   && saveVersion > buildVersion;
+        }
+
+        /// <summary>
+        /// Replaces the save in the save source by a save from another place, for example a cloud storage. Returns
+        /// false and changes nothing when the save cannot be read. The data in memory is not saved anymore until
+        /// Load is called, so it cannot replace the imported save: call Load or restart the game after an import.
+        /// </summary>
+        public bool Import(SaveObject saveObject)
+        {
+            if (!TryRead(saveObject, out _))
+            {
+                Debug.LogError("Unable to import a save object: its data cannot be read.");
+                return false;
+            }
+
+            isSaveSuspended = true;
+            saveSource.Save(saveObject);
+            return true;
         }
 
         private SaveObject Migrate(SaveObject saveObject)
@@ -130,6 +205,19 @@ namespace Pepersistence
                 return true;
             }
 
+            if (!TryReadSaveData(saveObject, out T data))
+            {
+                return false;
+            }
+
+            saveData = data;
+            return true;
+        }
+
+        // Migrates the given save object in place and reads its data.
+        private bool TryReadSaveData(SaveObject saveObject, out T data)
+        {
+            data = default;
             if (string.IsNullOrEmpty(saveObject.Data))
             {
                 return false;
@@ -143,13 +231,13 @@ namespace Pepersistence
 
             try
             {
-                var data = JsonConvert.DeserializeObject<T>(saveObject.Data, SerializerSettings);
-                if (data == null)
+                var readData = JsonConvert.DeserializeObject<T>(saveObject.Data, SerializerSettings);
+                if (readData == null)
                 {
                     return false;
                 }
 
-                saveData = data;
+                data = readData;
                 return true;
             }
             catch (Exception e)
