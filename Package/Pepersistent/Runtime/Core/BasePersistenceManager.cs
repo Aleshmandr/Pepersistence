@@ -68,7 +68,7 @@ namespace Pepersistence
                 savableObjects[i].Save(ref saveData);
             }
 
-            var saveObject = CreateSaveObject();
+            var saveObject = CreateSave(saveData);
             saveSource.Save(saveObject);
             Saved?.Invoke(saveObject);
         }
@@ -135,6 +135,20 @@ namespace Pepersistence
                    && Version.TryParse(saveObject.Version, out Version saveVersion)
                    && Version.TryParse(Application.version, out Version buildVersion)
                    && saveVersion > buildVersion;
+        }
+
+        /// <summary>
+        /// Returns a save object with the given data, written the way Save writes it. Together with TryRead it lets
+        /// a save from another place be changed before Import, for example to keep the settings of this device.
+        /// </summary>
+        public SaveObject CreateSave(T data)
+        {
+            return new SaveObject
+            {
+                Data = JsonConvert.SerializeObject(data, SerializerSettings),
+                Version = Application.version,
+                Date = DateTime.Now.ToString(CultureInfo.InvariantCulture)
+            };
         }
 
         /// <summary>
@@ -261,17 +275,6 @@ namespace Pepersistence
                 Debug.LogError($"Save data is not valid JSON ({e.Message}).");
                 return false;
             }
-        }
-
-        private SaveObject CreateSaveObject()
-        {
-            string version = Application.version;
-            return new SaveObject
-            {
-                Data = JsonConvert.SerializeObject(saveData, SerializerSettings),
-                Version = version,
-                Date = DateTime.Now.ToString(CultureInfo.InvariantCulture)
-            };
         }
     }
 }

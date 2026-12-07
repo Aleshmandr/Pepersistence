@@ -152,6 +152,8 @@ storage, `BasePersistenceManager` lets such a save take the same path as a local
 - `PeekSave()` returns the save object the source holds without loading it.
 - `TryRead(saveObject, out data)` migrates, validates and deserializes a save object without loading it into the
   registered objects, so a save from another place can be compared with the local one before anything is loaded.
+- `CreateSave(data)` writes data into a save object the way `Save` does, so a save that was read can be changed
+  before it is imported, for example to keep the settings of this device.
 - `IsFromNewerBuild(saveObject)` tells that a save was written by a newer build: neither load it nor replace it.
 - `Import(saveObject)` replaces the local save by the given one. Call `Load` afterwards (or restart the game): until
   then `Save` is skipped, so the data in memory cannot replace the imported save.
